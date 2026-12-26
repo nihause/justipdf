@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+/pacotes/
+/montagem/
+*.log
+# Documento de cliente nunca vai para o repositório, que é público
+*.pdf
+*.pfx
+*.p12

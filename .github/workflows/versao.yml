@@ -1,0 +1,126 @@
+# Monta e testa o JustiPDF no Windows, no Linux e no Mac de verdade.
+# Numa etiqueta v1.4-d1, publica a Release, que é de onde o programa se atualiza.
+name: Montar e publicar
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  montar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {maquina: windows-latest, nome: windows}
+          - {maquina: ubuntu-22.04, nome: linux}
+          - {maquina: macos-latest, nome: mac-arm64}
+          - {maquina: macos-15-intel, nome: mac-x86_64}
+    runs-on: ${{ matrix.maquina }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Bibliotecas de tela
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 fonts-dejavu-core softhsm2
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        run: test -f "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" || choco install innosetup -y --no-progress
+      - run: pip install -q -r requirements.txt pyinstaller pillow pypdf
+      - run: python testes/test_atualizador.py
+      - run: python -W ignore testes/test_justipdf.py
+      - name: Assinatura pelo Windows
+        if: runner.os == 'Windows'
+        run: python -W ignore testes/test_assinatura.py
+      - name: Assinatura por token, com um token virtual
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then lib=/usr/lib/softhsm/libsofthsm2.so
+          else brew install -q softhsm; lib="$(brew --prefix softhsm)/lib/softhsm/libsofthsm2.so"; fi
+          mkdir -p "$HOME/hsm" && printf 'directories.tokendir = %s\nobjectstore.backend = file\n' "$HOME/hsm" > "$HOME/hsm.conf"
+          echo "SOFTHSM2_CONF=$HOME/hsm.conf" >> "$GITHUB_ENV"
+          echo "JUSTIPDF_PKCS11=$lib" >> "$GITHUB_ENV"
+          JUSTIPDF_PKCS11="$lib" python -W ignore testes/test_token_pkcs11.py
+      - run: python ferramentas/empacotar.py
+
+      - name: Instalar, abrir e atualizar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Rodar($exe, $argumentos) { $p = Start-Process $exe -ArgumentList $argumentos -PassThru; if (-not $p.WaitForExit(240000)) { throw "$exe travou" }; if ($p.ExitCode) { throw "$exe saiu com $($p.ExitCode)" } }
+          $app = "$env:LOCALAPPDATA\Programs\JustiPDF"
+          Rodar "pacotes\JustiPDF-Windows-Setup.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          try { Rodar "$app\JustiPDF.exe" "--autoteste resultado.txt" } finally { Get-Content resultado.txt -ErrorAction SilentlyContinue }
+          (Get-ItemProperty 'HKCU:\Software\Classes\JustiPDF.Documento\shell\open\command').'(default)'
+          python testes/test_atualizador.py troca pacotes\JustiPDF-Windows-Setup.exe $app
+          if ($LASTEXITCODE) { throw "a atualizacao falhou" }
+          try { Rodar "$app\JustiPDF.exe" "--autoteste resultado2.txt" } finally { Get-Content resultado2.txt -ErrorAction SilentlyContinue }
+          Rodar "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          Start-Sleep 5
+          if (Test-Path "$app\JustiPDF.exe") { throw "nao desinstalou" }
+          if (Test-Path 'HKCU:\Software\Classes\JustiPDF.Documento') { throw "sobrou registro" }
+
+      - name: Instalar, abrir e atualizar (Linux e Mac)
+        if: runner.os != 'Windows'
+        run: |
+          set -e
+          sh instalar.sh --arquivo pacotes/JustiPDF-*
+          if [ "$RUNNER_OS" = Linux ]; then
+            app="$HOME/.local/share/justipdf"; exe="$app/justipdf"; tela="xvfb-run -a"
+            desktop-file-validate "$HOME/.local/share/applications/justipdf.desktop" || true
+          else
+            app=/Applications/JustiPDF.app; exe="$app/Contents/MacOS/JustiPDF"; tela=""
+          fi
+          $tela "$exe" --autoteste
+          python testes/test_atualizador.py troca pacotes/JustiPDF-* "$app"
+          $tela "$exe" --autoteste
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pacote-${{ matrix.nome }}
+          path: pacotes/
+
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: montar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Etiqueta bate com versao.py
+        run: test "$(python3 -c 'import versao; print(versao.ETIQUETA)')" = "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        with:
+          path: pacotes
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd pacotes && test "$(ls | wc -l)" -eq 4 && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt && cd ..
+          gh release create "$GITHUB_REF_NAME" --title "JustiPDF $(python3 -c 'import versao; print(versao.NOME_VERSAO)')" --notes-file NOVIDADES.md pacotes/* instalar.sh
+
+  conferir:
+    name: Instalar pela internet
+    needs: publicar
+    strategy:
+      matrix:
+        maquina: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.maquina }}
+    steps:
+      - run: |
+          curl -fsSL https://github.com/nihause/justipdf/releases/latest/download/instalar.sh | sh
+          if [ "$RUNNER_OS" = Linux ]; then "$HOME/.local/bin/justipdf" --versao; else /Applications/JustiPDF.app/Contents/MacOS/JustiPDF --versao; fi

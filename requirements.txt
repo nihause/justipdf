@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.8
+pypdfium2>=5
+pyhanko>=0.38
+certifi>=2024.7
+python-pkcs11>=0.7; sys_platform != "win32"

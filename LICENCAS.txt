@@ -1,0 +1,14 @@
+O JustiPDF usa estes componentes livres, cada um com a sua licença:
+
+Qt 6 e PySide6 (LGPL 3)                     https://www.qt.io  https://doc.qt.io/qtforpython
+PDFium (BSD e Apache 2.0)                   https://pdfium.googlesource.com/pdfium
+pypdfium2 (Apache 2.0 ou BSD)               https://github.com/pypdfium2-team/pypdfium2
+pyHanko e pyhanko-certvalidator (MIT)       https://github.com/MatthiasValvekens/pyHanko
+cryptography (Apache 2.0 ou BSD)            https://cryptography.io
+asn1crypto (MIT)                            https://github.com/wbond/asn1crypto
+python-pkcs11 (MIT), só no Linux e no Mac   https://github.com/pyauth/python-pkcs11
+certifi (MPL 2.0)                           https://github.com/certifi/python-certifi
+Python (PSF)                                https://www.python.org
+
+As bibliotecas Qt ficam em arquivos separados na pasta do programa e podem ser trocadas por outra versão compatível.
+O código do JustiPDF está em https://github.com/nihause/justipdf
